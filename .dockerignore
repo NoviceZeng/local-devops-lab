@@ -1,0 +1,7 @@
+.git
+.terraform
+.local
+logs
+dump-cluster
+dump-cloud
+__pycache__

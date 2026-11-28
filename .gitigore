@@ -1,0 +1,23 @@
+# Generated local infrastructure state and secrets
+.local/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.zip
+
+# Python caches and local environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.env
+.envrc
+
+# Local command output; logs captured as publication evidence stay tracked
+*.log
+!logs/*.log
+
+# macOS metadata
+.DS_Store
