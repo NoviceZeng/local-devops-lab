@@ -19,7 +19,7 @@ kind load docker-image --name local-devops-lab-lab local-devops-lab-server:local
 kubectl apply -f k8s/ingress-nginx-v1.12.2.yaml
 kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge \
   -p '{"data":{"use-forwarded-headers":"true","enable-real-ip":"true","proxy-real-ip-cidr":"0.0.0.0/0"}}'
-kubectl -n ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=300s
+kubectl -n ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=600s
 # The command blocks until both jobs complete successfully or five minutes (300s) pass. 
 kubectl -n ingress-nginx wait --for=condition=complete job/ingress-nginx-admission-create job/ingress-nginx-admission-patch --timeout=300s
 # This makes the setup script safe to run repeatedly.
