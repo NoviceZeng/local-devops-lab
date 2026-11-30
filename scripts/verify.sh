@@ -14,6 +14,9 @@ kubectl -n local-devops-lab logs deployment/client --tail=100 | tee logs/client-
 for host in server server.local-devops-lab.svc server.local-devops-lab.svc.cluster.local; do
   grep -F "https://$host:5000/: Domain:" logs/client-verification.log >/dev/null
 done
+curl --fail --silent --show-error \
+  -H 'Host: local-devops-lab.local' http://127.0.0.1:18080/ |
+  tee logs/ingress-verification.log
 python3 scripts/test-cloud.py | tee logs/cloud-request.log
 digest=$(python3 -c 'import hashlib,json; print(hashlib.sha256(json.dumps({"domain":"local-devops-lab.local","client_ip":"192.0.2.1","occurred_at":"2026-01-01T00:00:00Z"},separators=(",",":")).encode()).hexdigest())')
 queue_url=$(terraform -chdir=cloud/terraform output -raw queue_url)
