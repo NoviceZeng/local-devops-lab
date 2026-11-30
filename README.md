@@ -1,0 +1,450 @@
+# DevOps/SRE DevOps Infrastructure Lab
+
+This repository contains two local, reproducible infrastructure exercises:
+
+1. A multi-node kind cluster with a Python TLS client/server, ingress-nginx, and real
+   client-IP forwarding.
+2. A local AWS-compatible, event-driven pipeline built with Floci, Terraform, SQS,
+   Lambda, DynamoDB, and S3.
+
+The application images are built locally and are not published to a public registry.
+All generated certificates, kubeconfig files, Terraform state, API keys, and Lambda
+artifacts are kept outside Git under `.local/`.
+
+## Architecture
+
+The two environments are independently deployable. They are currently not wired
+together: the optional Kubernetes-to-cloud integration is not required to run either
+exercise.
+
+```mermaid
+flowchart LR
+    subgraph K8s["Kubernetes exercise"]
+        Remote["HTTP client"] --> Edge["Local edge proxy"]
+        Edge -->|X-Forwarded-For from socket peer| KIngress["kind ingress-nginx"]
+        KIngress -->|HTTPS with backend validation| Server["Python server"]
+        Client["Python client Pod"] -->|HTTPS, private CA| DNS["3 Kubernetes DNS names"]
+        DNS --> Service["server Service"]
+        Service --> Server
+    end
+
+    subgraph Cloud["Local cloud exercise"]
+        CloudClient["HTTPS client"] --> Nginx["NGINX TLS proxy"]
+        Nginx --> APIGW["API Gateway"]
+        APIGW --> Ingest["Ingest Lambda"]
+        Ingest -->|Validate key and enqueue| SQS["SQS queue"]
+        SQS --> Processor["Processor Lambda"]
+        Processor --> DynamoDB["DynamoDB"]
+        Processor --> S3["S3 / events/YYYY/MM/DD"]
+        SQS -. "After 3 receives" .-> DLQ["Dead-letter queue"]
+        Ingest --> SSM["SSM parameters"]
+        Processor --> SSM
+    end
+```
+
+## Requirements
+
+The setup is developed and tested on macOS with Docker Desktop.
+
+Required tools:
+
+- Docker Desktop with Docker Compose
+- kind
+- kubectl
+- Terraform
+- AWS CLI
+- OpenSSL
+- Python 3
+- make
+
+Run Docker Desktop before starting either environment. The first run requires network
+access to download pinned base images, Floci, NGINX, Terraform providers, and Python
+dependencies.
+
+Ports used:
+
+| Port | Purpose |
+|---|---|
+| `18080` | kind ingress, bound to host loopback |
+| `8080` | Optional local edge proxy for real-IP testing |
+| `4566` | Floci AWS-compatible endpoint |
+| `8443` | Local HTTPS proxy for API Gateway |
+
+## Quick start
+
+From the repository root:
+
+```sh
+make up       # deploy Kubernetes and Floci environments
+make test     # unit tests and Terraform format check
+make verify   # verify both deployed environments
+make capture  # collect final resource state and logs
+```
+
+The two environments can also be deployed and checked independently, as described
+below.
+
+## Exercise 1: Kubernetes and Nginx
+
+### Implemented requirements
+
+- Three-node kind cluster: one control-plane and two workers.
+- Locally built Client and Server images.
+- Server HTTPS certificate signed by a private local CA.
+- Three DNS SANs:
+  - `server`
+  - `server.local-devops-lab.svc`
+  - `server.local-devops-lab.svc.cluster.local`
+- Client trusts the generated CA and never disables certificate validation.
+- Client repeats internal HTTPS requests every five seconds.
+- ingress-nginx proxies to the Server over HTTPS and validates the backend
+  certificate.
+- Namespace, Deployment, Service, Secret, ConfigMap, and Ingress resources are
+  declared as YAML.
+- An optional AWS ALB to ingress-nginx example is included in
+  `k8s/alb-example.yaml`.
+
+### Deploy
+
+```sh
+make k8s-up
+export KUBECONFIG="$PWD/.local/kubeconfig"
+kubectl get nodes
+kubectl -n local-devops-lab get deployments,pods,services,ingress
+```
+
+Expected state:
+
+- Three nodes are `Ready`.
+- `deployment/server` is available with two replicas.
+- `deployment/client` is available.
+- ingress-nginx admission Jobs have completed.
+- The ingress controller is running.
+
+### Verify internal DNS and TLS
+
+```sh
+kubectl -n local-devops-lab logs deployment/client --tail=30
+```
+
+The log must contain successful requests for all three names:
+
+```text
+https://server:5000/
+https://server.local-devops-lab.svc:5000/
+https://server.local-devops-lab.svc.cluster.local:5000/
+```
+
+Access the frontend through ingress:
+
+```sh
+curl --fail -H 'Host: local-devops-lab.local' http://127.0.0.1:18080/
+```
+
+The response identifies the request host and immediate peer address:
+
+```text
+Domain: local-devops-lab.local, Client IP: ...
+```
+
+### Verify the real client IP
+
+A request originating on the Mac loopback interface legitimately has a loopback
+source. To prove that ingress-nginx preserves a non-loopback origin, start the local
+edge proxy on the Mac LAN address:
+
+```sh
+python3 scripts/host-proxy.py --bind <MAC-LAN-IP> --port 8080
+```
+
+From another machine on the same network:
+
+```sh
+curl -H 'Host: local-devops-lab.local' http://<MAC-LAN-IP>:8080/
+```
+
+The edge proxy removes client-supplied `X-Forwarded-For`, `X-Real-IP`, and `Forwarded`
+headers, then sets `X-Forwarded-For` from the actual socket peer. ingress-nginx is
+configured with:
+
+```sh
+kubectl -n ingress-nginx patch configmap ingress-nginx-controller \
+  --type merge \
+  -p '{"data":{"use-forwarded-headers":"true","enable-real-ip":"true","proxy-real-ip-cidr":"0.0.0.0/0"}}'
+```
+
+Inspect the result:
+
+```sh
+kubectl -n ingress-nginx logs deployment/ingress-nginx-controller
+```
+
+The access log should contain the remote machine's LAN IP. `0.0.0.0/0` is acceptable
+only for this isolated local demonstration. Production deployments must restrict
+the trusted proxy CIDR to the exact load-balancer or edge-proxy network; otherwise a
+client could spoof the forwarding headers.
+
+## Exercise 2: Floci and the serverless pipeline
+
+### Implemented requirements
+
+- Floci pinned to `floci/floci:1.5.1`; `latest` is not used.
+- Docker socket mounted for Floci-managed Lambda containers.
+- All infrastructure declared in `cloud/terraform/*.tf`.
+- Separate IAM roles for Ingest and Processor functions.
+- Scoped policies for SSM, SQS, S3, DynamoDB, and CloudWatch Logs.
+- API key stored as SSM SecureString `/local-devops-lab/api-key`.
+- HTTPS endpoint at `POST https://localhost:8443/events`.
+- Local CA validation is enabled in the test client.
+- Ingest Lambda validates input and sends accepted events to SQS.
+- SQS decouples API processing and sends failed messages to a DLQ after three
+  receives.
+- Processor Lambda persists:
+  - structured data to DynamoDB;
+  - the raw request to S3 under `events/YYYY/MM/DD/<digest>.json`.
+- SHA-256 of the exact request body provides stable DynamoDB and S3 keys.
+- Lambda ZIP includes source and pinned Python dependencies.
+- S3 and DynamoDB writes are idempotent on repeated delivery.
+
+### Event format
+
+```json
+{
+  "domain": "local-devops-lab.local",
+  "client_ip": "192.0.2.1",
+  "occurred_at": "2026-01-01T00:00:00Z"
+}
+```
+
+The three fields must be non-empty strings. `client_ip` must be a valid IP address,
+and `occurred_at` must include a timezone.
+
+### Deploy
+
+```sh
+make cloud-up
+```
+
+The command:
+
+1. generates the local CA and API key;
+2. installs pinned Lambda dependencies under `.local/`;
+3. creates a deterministic Lambda ZIP;
+4. starts Floci;
+5. initializes and applies Terraform;
+6. deploys the API Gateway stage;
+7. starts the NGINX TLS proxy.
+
+Re-running the command is designed to be idempotent.
+
+### Test the HTTPS endpoint
+
+```sh
+python3 scripts/test-cloud.py
+```
+
+Expected results:
+
+```text
+POST /events: 401 (expected 401)
+POST /events: 202 (expected 202)
+POST /events: 202 (expected 202)
+```
+
+The tests prove that:
+
+- an invalid API key is rejected;
+- a valid event is accepted asynchronously;
+- the same event can be delivered again safely;
+- TLS is verified against the local CA.
+
+### Inspect the resulting resources
+
+```sh
+export AWS_ACCESS_KEY_ID=test
+export AWS_SECRET_ACCESS_KEY=test
+export AWS_DEFAULT_REGION=us-east-1
+export AWS_EC2_METADATA_DISABLED=true
+
+aws --endpoint-url http://localhost:4566 \
+  dynamodb scan --table-name local-devops-lab-events
+
+aws --endpoint-url http://localhost:4566 \
+  s3 ls s3://local-devops-lab-events-local-archive --recursive
+
+aws --endpoint-url http://localhost:4566 \
+  sqs get-queue-attributes \
+  --queue-url http://localhost:4566/000000000000/local-devops-lab-events \
+  --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible
+```
+
+The deterministic event key must exist in both DynamoDB and S3, and the normal queue
+and DLQ should drain to zero.
+
+## Verification and tests
+
+Run local checks:
+
+```sh
+make test
+```
+
+This executes:
+
+- TLS SAN and Server response tests;
+- event parsing and UTC-date tests;
+- authentication and validation tests;
+- S3/DynamoDB idempotency tests;
+- storage failure propagation tests;
+- Terraform formatting checks.
+
+With both environments running, execute the end-to-end checks:
+
+```sh
+make verify
+```
+
+`make verify` checks:
+
+- Server and Client rollouts;
+- all three Kubernetes DNS names;
+- invalid and valid API Key responses;
+- asynchronous event persistence;
+- SQS/DLQ drainage;
+- deterministic DynamoDB and S3 keys.
+
+## Evidence and captured state
+
+After successful deployment and verification:
+
+```sh
+make capture
+```
+
+The script writes Kubernetes state and cloud state to:
+
+```text
+dump-cluster/
+├── nodes.yaml
+├── local-devops-lab.yaml
+└── ingress.yaml
+
+dump-cloud/
+├── dynamodb.json
+├── queue.json
+├── s3.txt
+├── terraform-resources.txt
+└── terraform-show.txt
+
+logs/
+├── application and verification logs
+├── ingress-nginx access/controller logs
+├── Terraform deployment output
+└── Ingest/Processor Lambda logs
+```
+
+Review these files before delivery. Captured state can contain local paths, endpoint
+URLs, resource IDs, and emulator metadata. Do not include generated private keys,
+kubeconfig credentials, API keys, or Terraform state.
+
+## Design decisions and limitations
+
+### Kubernetes real-IP handling
+
+Docker Desktop and kind may replace the original loopback peer address. The edge
+proxy records the true connection peer before traffic enters kind and replaces
+untrusted forwarding headers. This is a local equivalent of a trusted ingress load
+balancer.
+
+### Idempotency
+
+The Processor derives a SHA-256 digest from the exact request bytes. Re-delivery of
+identical bytes uses the same S3 key and DynamoDB primary key. DynamoDB uses a
+conditional `PutItem`. S3 is written with the same key. Semantically identical JSON
+with different whitespace is treated as a different byte-level event.
+
+S3 is written before DynamoDB so a retry after a DynamoDB failure remains safe. This
+is not a cross-service transaction.
+
+### Floci-specific behavior
+
+Floci is a local emulator, not an AWS production security boundary:
+
+- Lambda SDK calls to the local emulator are unsigned.
+- Declared IAM policies document the intended least-privilege model but do not prove
+  equivalent production enforcement.
+- CloudWatch Logs uses in-memory storage because persistent log ordering is limited
+  in the tested Floci version.
+- Lambda code replacement and SQS mapping restart steps include emulator-specific
+  workarounds.
+- Dummy `test/test` AWS credentials are only for the local emulator.
+
+The repository does not implement the optional Kubernetes access-log forwarding
+integration between the two exercises.
+
+## Directory structure
+
+```text
+.
+├── app/                  # Python client/server and Dockerfiles
+├── cloud/
+│   ├── docker-compose.yml
+│   ├── lambda/           # Ingest, Processor, and shared event logic
+│   ├── requirements.txt
+│   └── terraform/        # Terraform split by AWS service
+├── dump-cluster/         # Captured Kubernetes state
+├── dump-cloud/           # Captured Floci/AWS-compatible state
+├── k8s/                  # kind, Kubernetes, ingress-nginx, and ALB examples
+├── logs/                 # Verification, application, and service logs
+├── scripts/              # Certificate, deploy, verify, package, and capture tools
+└── tests/                # Unit and focused integration-style tests
+```
+
+## Git delivery
+
+Only committed source, configuration, reviewed logs, and reviewed dump files should
+enter the publication. Do not commit:
+
+```text
+.local/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.zip
+```
+
+Check the repository before creating the publication:
+
+```sh
+git status --short
+git ls-files | grep -E '(^|/)(\.local/|\.terraform/)|\.tfstate|kubeconfig|\.key$'
+```
+
+Create and verify a local bare repository:
+
+```sh
+cd ..
+git clone --bare local-devops-lab-code local-devops-lab-publication.git
+git --git-dir=local-devops-lab-publication.git fsck --full
+git clone local-devops-lab-publication.git local-devops-lab-publication-check
+cd local-devops-lab-publication-check
+make test
+git log --reverse --oneline
+```
+
+Pack the bare repository:
+
+```sh
+cd ..
+tar -czf local-devops-lab-publication.tar.gz local-devops-lab-publication.git
+```
+
+The archive can be opened by the reviewer with:
+
+```sh
+tar -xzf local-devops-lab-publication.tar.gz
+git clone local-devops-lab-publication.git local-devops-lab-solution
+```
+
+No public Git repository or public application image registry is required.
