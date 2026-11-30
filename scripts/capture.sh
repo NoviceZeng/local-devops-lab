@@ -20,8 +20,15 @@ aws --endpoint-url http://localhost:4566 s3 ls s3://local-devops-lab-events-loca
 aws --endpoint-url http://localhost:4566 dynamodb scan --table-name local-devops-lab-events > dump-cloud/dynamodb.json
 queue_url=$(terraform -chdir=cloud/terraform output -raw queue_url)
 aws --endpoint-url http://localhost:4566 sqs get-queue-attributes --queue-url "$queue_url" --attribute-names All > dump-cloud/queue.json
+aws --endpoint-url http://localhost:4566 sqs get-queue-attributes \
+  --queue-url http://localhost:4566/000000000000/local-devops-lab-events-dlq \
+  --attribute-names All > dump-cloud/dlq.json
 terraform -chdir=cloud/terraform state list > dump-cloud/terraform-resources.txt
 terraform -chdir=cloud/terraform show -no-color > dump-cloud/terraform-show.txt
+DOCKER_SOCKET="${DOCKER_SOCKET:-$HOME/.docker/run/docker.sock}" \
+  docker compose -f cloud/docker-compose.yml logs --tail=300 --no-color floci > logs/floci.log
+DOCKER_SOCKET="${DOCKER_SOCKET:-$HOME/.docker/run/docker.sock}" \
+  docker compose -f cloud/docker-compose.yml logs --tail=300 --no-color proxy > logs/cloud-proxy.log
 for function in local-devops-lab-ingest local-devops-lab-processor; do
   group="/aws/lambda/$function"
   events=$(aws --endpoint-url http://localhost:4566 logs describe-log-streams \

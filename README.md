@@ -42,6 +42,26 @@ flowchart LR
     end
 ```
 
+## Completion matrix
+
+| Lab item | Status | Evidence |
+|---|---|---|
+| Multi-node kind cluster | Complete | `dump-cluster/nodes.yaml` |
+| Client/Server Docker images and Kubernetes resources | Complete | `app/`, `k8s/resources.yaml` |
+| Three DNS names and trusted private TLS | Complete | Client logs and TLS tests |
+| ingress-nginx HTTPS reverse proxy | Complete | Ingress dump and access logs |
+| Real non-loopback client IP | Complete | `logs/k8s-ingress.log` |
+| Five-second internal Client polling | Complete | `logs/k8s-client.log` |
+| AWS ALB to NGINX example | Complete example | `k8s/alb-example.yaml` |
+| Floci event pipeline as Terraform | Complete | `cloud/terraform/` and `dump-cloud/` |
+| API key, SQS/DLQ, Lambda ZIP, idempotent DynamoDB/S3 | Complete | Tests, dumps, and logs |
+| Git bare repository and archive workflow | Documented | Delivery section below |
+| Kubernetes-to-cloud optional integration | Not implemented | Documented limitation |
+
+The optional cloud lab extras—remote Terraform state, Step Functions, and an
+ACM model—are not implemented. The main lab and the Kubernetes bonuses are
+complete.
+
 ## Requirements
 
 The setup is developed and tested on macOS with Docker Desktop.
@@ -335,6 +355,7 @@ dump-cluster/
 dump-cloud/
 ├── dynamodb.json
 ├── queue.json
+├── dlq.json
 ├── s3.txt
 ├── terraform-resources.txt
 └── terraform-show.txt
@@ -342,6 +363,7 @@ dump-cloud/
 logs/
 ├── application and verification logs
 ├── ingress-nginx access/controller logs
+├── Floci and cloud NGINX proxy logs
 ├── Terraform deployment output
 └── Ingest/Processor Lambda logs
 ```
@@ -458,3 +480,22 @@ git clone local-devops-lab-publication.git local-devops-lab-solution
 ```
 
 No public Git repository or public application image registry is required.
+
+## Clean restart
+
+To stop the local cloud:
+
+```sh
+DOCKER_SOCKET="$HOME/.docker/run/docker.sock" \
+  docker compose -f cloud/docker-compose.yml down
+```
+
+To completely remove and recreate the kind cluster:
+
+```sh
+kind delete cluster --name local-devops-lab-lab
+make k8s-up
+```
+
+The Floci Docker volume is retained by `docker compose down`. Add `--volumes` only
+when intentionally discarding the local emulator data.
