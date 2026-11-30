@@ -326,8 +326,11 @@ The script writes Kubernetes state and cloud state to:
 ```text
 dump-cluster/
 ├── nodes.yaml
+├── namespace.yaml
 ├── local-devops-lab.yaml
-└── ingress.yaml
+├── ingress.yaml
+├── events.yaml
+└── secrets.txt
 
 dump-cloud/
 ├── dynamodb.json
@@ -346,6 +349,13 @@ logs/
 Review these files before delivery. Captured state can contain local paths, endpoint
 URLs, resource IDs, and emulator metadata. Do not include generated private keys,
 kubeconfig credentials, API keys, or Terraform state.
+
+`secrets.txt` intentionally contains only the Secret listing and metadata. The Secret
+payloads are excluded. Kubernetes and Lambda log captures are limited to recent
+samples so the publication keeps useful evidence without retaining hours of repeated
+polling output. If Floci returns no CloudWatch events for a function, the capture
+contains an explicit note rather than an empty log; the HTTPS request/response
+evidence remains in `logs/cloud-request.log`.
 
 ## Design decisions and limitations
 
