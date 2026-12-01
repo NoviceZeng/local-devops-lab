@@ -2,7 +2,7 @@ SHELL := /bin/bash
 export PATH := $(HOME)/.docker/bin:$(PATH)
 
 .PHONY: up k8s-up cloud-up test verify capture
-up: k8s-up cloud-up
+up: cloud-up k8s-up
 
 k8s-up:
 	./scripts/k8s-up.sh

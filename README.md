@@ -13,9 +13,9 @@ artifacts are kept outside Git under `.local/`.
 
 ## Architecture
 
-The two environments are independently deployable. They are currently not wired
-together: the optional Kubernetes-to-cloud integration is not required to run either
-exercise.
+The environments are independently testable. `make up` starts the cloud first and
+then deploys Kubernetes; ingress access received by the Python Server is asynchronously
+forwarded to the authenticated cloud HTTPS endpoint.
 
 ```mermaid
 flowchart LR
@@ -55,12 +55,12 @@ flowchart LR
 | AWS ALB to NGINX example | Complete example | `k8s/alb-example.yaml` |
 | Floci event pipeline as Terraform | Complete | `cloud/terraform/` and `dump-cloud/` |
 | API key, SQS/DLQ, Lambda ZIP, idempotent DynamoDB/S3 | Complete | Tests, dumps, and logs |
+| Remote Terraform state with DynamoDB locking | Complete | `dump-cloud/terraform-state-s3.txt` |
+| ACM certificate modeled through Terraform | Declared; disabled by Floci 1.5.1 limitation | `cloud/terraform/acm.tf` |
+| Kubernetes frontend access to Cloud pipeline | Complete | Server logs and DynamoDB evidence |
 | Git bare repository and archive workflow | Documented | Delivery section below |
-| Kubernetes-to-cloud optional integration | Not implemented | Documented limitation |
 
-The optional cloud lab extras—remote Terraform state, Step Functions, and an
-ACM model—are not implemented. The main lab and the Kubernetes bonuses are
-complete.
+The optional Step Functions bonus is not implemented.
 
 ## Requirements
 
@@ -248,14 +248,44 @@ make cloud-up
 The command:
 
 1. generates the local CA and API key;
-2. installs pinned Lambda dependencies under `.local/`;
-3. creates a deterministic Lambda ZIP;
-4. starts Floci;
-5. initializes and applies Terraform;
-6. deploys the API Gateway stage;
-7. starts the NGINX TLS proxy.
+2. starts Floci;
+3. bootstraps the Terraform state bucket and lock table;
+4. installs pinned Lambda dependencies under `.local/`;
+5. creates a deterministic Lambda ZIP;
+6. migrates/initializes the S3 backend and applies Terraform;
+7. deploys the API Gateway stage;
+8. starts the NGINX TLS proxy.
 
 Re-running the command is designed to be idempotent.
+
+### Remote state and ACM bonus
+
+Terraform state is stored in `s3://local-devops-lab-terraform-state/lab/terraform.tfstate`
+with locking in `local-devops-lab-terraform-locks`. `scripts/bootstrap-remote-state.sh` creates
+these prerequisites before `terraform init`; existing local state is migrated with
+`-migrate-state -force-copy`.
+
+`cloud/terraform/acm.tf` declares an ACM certificate behind `enable_acm`. It is off
+by default because Floci 1.5.1 returns `no such provider: BC` from its ACM
+certificate-generation control plane. This keeps the main stack runnable while
+preserving the Terraform ACM model. On a compatible emulator it can be enabled with:
+
+```sh
+export TF_VAR_enable_acm=true
+make cloud-up
+```
+
+The ACM object models the control-plane certificate only; local TLS continues to be
+terminated by NGINX using the trusted development CA.
+
+### Kubernetes-to-cloud access forwarding
+
+The Server asynchronously forwards ingress requests with `X-Forwarded-For` to
+`https://host.docker.internal:8443/events`. It reads the API key from the
+`cloud-api-key` Kubernetes Secret and validates the TLS endpoint with the local CA.
+Internal Client polling is not forwarded, which prevents high-volume synthetic
+traffic from overwhelming the local emulator. Cloud delivery failures are logged and
+do not block the original Kubernetes response.
 
 ### Test the HTTPS endpoint
 
@@ -357,6 +387,8 @@ dump-cloud/
 ├── queue.json
 ├── dlq.json
 ├── s3.txt
+├── terraform-state-s3.txt
+├── terraform-locks.json
 ├── terraform-resources.txt
 └── terraform-show.txt
 
@@ -411,8 +443,8 @@ Floci is a local emulator, not an AWS production security boundary:
   workarounds.
 - Dummy `test/test` AWS credentials are only for the local emulator.
 
-The repository does not implement the optional Kubernetes access-log forwarding
-integration between the two exercises.
+Kubernetes-to-cloud forwarding is implemented as an asynchronous best-effort side
+path so the frontend remains available if the local emulator is stopped or overloaded.
 
 ## Directory structure
 

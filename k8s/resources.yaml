@@ -25,6 +25,14 @@ spec:
           env:
             - {name: TLS_CERT, value: /certs/tls.crt}
             - {name: TLS_KEY, value: /certs/tls.key}
+            - {name: CLOUD_ENDPOINT, value: "https://host.docker.internal:8443/events"}
+            - {name: CLOUD_CA_CERT, value: /certs/ca.crt}
+            - name: CLOUD_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: cloud-api-key
+                  key: api-key
+                  optional: true
           volumeMounts:
             - {name: server-tls, mountPath: /certs, readOnly: true}
           readinessProbe:
