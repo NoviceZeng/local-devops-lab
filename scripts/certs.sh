@@ -11,8 +11,14 @@ if [[ ! -f ca.key || ! -f ca.crt ]]; then
 fi
 
 issue() {
-  local name=$1 subject=$2 alt_names=$3
-  if [[ -f "$name.key" && -f "$name.crt" ]]; then return; fi
+  local name=$1 subject=$2 alt_names=$3 required_marker=${4:-}
+  if [[ -f "$name.key" && -f "$name.crt" ]]; then
+    if [[ -z "$required_marker" ]] ||
+       openssl x509 -in "$name.crt" -noout -text | grep -Fq "$required_marker"; then
+      return
+    fi
+    rm -f "$name.crt" "$name.csr" "$name.ext"
+  fi
   openssl req -new -newkey rsa:2048 -nodes -keyout "$name.key" \
     -out "$name.csr" -subj "/CN=$subject"
   printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\n' "$alt_names" > "$name.ext"
@@ -21,4 +27,6 @@ issue() {
 }
 
 issue server server.local-devops-lab.svc 'DNS:server,DNS:server.local-devops-lab.svc,DNS:server.local-devops-lab.svc.cluster.local'
-issue cloud localhost 'DNS:localhost,IP:127.0.0.1'
+issue cloud localhost \
+  'DNS:localhost,DNS:host.docker.internal,IP:127.0.0.1' \
+  'DNS:host.docker.internal'

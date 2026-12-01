@@ -30,6 +30,16 @@ kubectl -n local-devops-lab create secret generic server-tls \
   --from-file=ca.crt=.local/certs/ca.crt --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n local-devops-lab create configmap server-ca --from-file=ca.crt=.local/certs/ca.crt \
   --dry-run=client -o yaml | kubectl apply -f -
+if [[ -f .local/api-key ]]; then
+  kubectl -n local-devops-lab create secret generic cloud-api-key \
+    --from-literal="api-key=$(<.local/api-key)" \
+    --dry-run=client -o yaml | kubectl apply -f -
+fi
 kubectl apply -f k8s/resources.yaml
+if [[ -f .local/api-key ]]; then
+  api_key_hash=$(printf '%s' "$(<.local/api-key)" | shasum -a 256 | awk '{print $1}')
+  kubectl -n local-devops-lab patch deployment server --type merge \
+    -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"cloud-api-key-hash\":\"$api_key_hash\"}}}}}"
+fi
 kubectl -n local-devops-lab rollout status deployment/server --timeout=180s
 kubectl -n local-devops-lab rollout status deployment/client --timeout=180s

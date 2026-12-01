@@ -25,10 +25,16 @@ aws --endpoint-url http://localhost:4566 sqs get-queue-attributes \
   --attribute-names All > dump-cloud/dlq.json
 terraform -chdir=cloud/terraform state list > dump-cloud/terraform-resources.txt
 terraform -chdir=cloud/terraform show -no-color > dump-cloud/terraform-show.txt
+aws --endpoint-url http://localhost:4566 s3 ls \
+  s3://local-devops-lab-terraform-state --recursive > dump-cloud/terraform-state-s3.txt
+aws --endpoint-url http://localhost:4566 dynamodb scan \
+  --table-name local-devops-lab-terraform-locks > dump-cloud/terraform-locks.json
 DOCKER_SOCKET="${DOCKER_SOCKET:-$HOME/.docker/run/docker.sock}" \
-  docker compose -f cloud/docker-compose.yml logs --tail=300 --no-color floci > logs/floci.log
+  docker compose -f cloud/docker-compose.yml logs --tail=300 --no-color floci |
+  sed 's/[[:blank:]]*$//' > logs/floci.log
 DOCKER_SOCKET="${DOCKER_SOCKET:-$HOME/.docker/run/docker.sock}" \
-  docker compose -f cloud/docker-compose.yml logs --tail=300 --no-color proxy > logs/cloud-proxy.log
+  docker compose -f cloud/docker-compose.yml logs --tail=300 --no-color proxy |
+  sed 's/[[:blank:]]*$//' > logs/cloud-proxy.log
 for function in local-devops-lab-ingest local-devops-lab-processor; do
   group="/aws/lambda/$function"
   events=$(aws --endpoint-url http://localhost:4566 logs describe-log-streams \

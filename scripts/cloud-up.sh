@@ -31,7 +31,8 @@ for attempt in {1..60}; do
   if [[ $attempt -eq 60 ]]; then echo "Floci did not become ready" >&2; exit 1; fi
   sleep 2
 done
-terraform -chdir=cloud/terraform init -input=false
+./scripts/bootstrap-remote-state.sh
+terraform -chdir=cloud/terraform init -input=false -migrate-state -force-copy
 terraform -chdir=cloud/terraform apply -input=false -auto-approve -no-color | tee logs/cloud-apply.log
 # Floci 1.5.1 lazily initializes its poller after a restart.
 mapping_id=$(terraform -chdir=cloud/terraform output -raw mapping_id)
@@ -50,6 +51,15 @@ server {
     }
 }
 EOF
-docker compose -f cloud/docker-compose.yml up -d proxy
-docker compose -f cloud/docker-compose.yml exec -T proxy nginx -s reload
-curl --silent --show-error --cacert .local/certs/ca.crt --output /dev/null https://localhost:8443/events
+docker compose -f cloud/docker-compose.yml up -d --force-recreate proxy
+for attempt in {1..30}; do
+  if curl --silent --show-error --cacert .local/certs/ca.crt \
+    --output /dev/null https://localhost:8443/events; then
+    exit 0
+  fi
+  if [[ $attempt -eq 30 ]]; then
+    echo "Cloud HTTPS proxy did not become ready" >&2
+    exit 1
+  fi
+  sleep 2
+done
