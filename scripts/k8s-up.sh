@@ -6,15 +6,15 @@ export KUBECONFIG="$PWD/.local/kubeconfig"
 mkdir -p .local
 ./scripts/certs.sh
 
-if ! kind get clusters | grep -Fxq local-devops-lab-lab; then
-  kind create cluster --name local-devops-lab-lab --image kindest/node:v1.33.1 --config k8s/kind.yaml --wait 180s
+if ! kind get clusters | grep -Fxq local-devops-lab; then
+  kind create cluster --name local-devops-lab --image kindest/node:v1.33.1 --config k8s/kind.yaml --wait 180s
 else
-  kind export kubeconfig --name local-devops-lab-lab
+  kind export kubeconfig --name local-devops-lab
 fi
 docker build -f app/Dockerfile.server -t local-devops-lab-server:local .
 docker build -f app/Dockerfile.client -t local-devops-lab-client:local .
-# Upload impage to kind cluster named local-devops-lab-lab
-kind load docker-image --name local-devops-lab-lab local-devops-lab-server:local local-devops-lab-client:local
+# Upload images to the local kind cluster.
+kind load docker-image --name local-devops-lab local-devops-lab-server:local local-devops-lab-client:local
 
 kubectl apply -f k8s/ingress-nginx-v1.12.2.yaml
 kubectl -n ingress-nginx patch configmap ingress-nginx-controller --type merge \

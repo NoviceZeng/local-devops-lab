@@ -9,7 +9,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 
 path = pathlib.Path(__file__).resolve().parents[1] / "app/server.py"
-spec = importlib.util.spec_from_file_location("local-devops-lab_server", path)
+spec = importlib.util.spec_from_file_location("local_devops_lab_server", path)
 server_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(server_module)
 

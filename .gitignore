@@ -15,9 +15,11 @@ venv/
 .env
 .envrc
 
-# Local command output; logs captured as publication evidence stay tracked
+# Generated verification evidence and environment state
+logs/
+dump-cluster/
+dump-cloud/
 *.log
-!logs/*.log
 
 # macOS metadata
 .DS_Store

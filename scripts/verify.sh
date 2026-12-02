@@ -26,7 +26,7 @@ for attempt in {1..90}; do
   counts=$(aws --endpoint-url http://localhost:4566 sqs get-queue-attributes --queue-url "$queue_url" --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible --query '[Attributes.ApproximateNumberOfMessages, Attributes.ApproximateNumberOfMessagesNotVisible]' --output text)
   dlq_counts=$(aws --endpoint-url http://localhost:4566 sqs get-queue-attributes --queue-url "$dlq_url" --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible --query '[Attributes.ApproximateNumberOfMessages, Attributes.ApproximateNumberOfMessagesNotVisible]' --output text)
   if [[ "$item" == "$digest" && "$counts" == $'0\t0' && "$dlq_counts" == $'0\t0' ]] && aws --endpoint-url http://localhost:4566 s3api head-object --bucket local-devops-lab-events-local-archive --key "events/2026/01/01/$digest.json" >/dev/null 2>&1; then
-    echo "Both publications drained from SQS; the deterministic DynamoDB and S3 keys exist and the DLQ is empty"
+    echo "Both event copies drained from SQS; the deterministic DynamoDB and S3 keys exist and the DLQ is empty"
     exit 0
   fi
   sleep 2

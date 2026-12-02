@@ -1,6 +1,6 @@
-# DevOps/SRE DevOps Infrastructure Lab
+# Local DevOps/SRE Lab
 
-This repository contains two local, reproducible infrastructure exercises:
+This repository contains two reproducible local infrastructure lab components:
 
 1. A multi-node kind cluster with a Python TLS client/server, ingress-nginx, and real
    client-IP forwarding.
@@ -19,7 +19,7 @@ forwarded to the authenticated cloud HTTPS endpoint.
 
 ```mermaid
 flowchart LR
-    subgraph K8s["Kubernetes exercise"]
+    subgraph K8s["Kubernetes lab"]
         Remote["HTTP client"] --> Edge["Local edge proxy"]
         Edge -->|X-Forwarded-For from socket peer| KIngress["kind ingress-nginx"]
         KIngress -->|HTTPS with backend validation| Server["Python server"]
@@ -28,7 +28,7 @@ flowchart LR
         Service --> Server
     end
 
-    subgraph Cloud["Local cloud exercise"]
+    subgraph Cloud["Local cloud lab"]
         CloudClient["HTTPS client"] --> Nginx["NGINX TLS proxy"]
         Nginx --> APIGW["API Gateway"]
         APIGW --> Ingest["Ingest Lambda"]
@@ -42,25 +42,24 @@ flowchart LR
     end
 ```
 
-## Completion matrix
+## Project capabilities
 
-| Lab item | Status | Evidence |
+| Capability | Status | Implementation |
 |---|---|---|
-| Multi-node kind cluster | Complete | `dump-cluster/nodes.yaml` |
+| Multi-node kind cluster | Complete | `k8s/kind.yaml` |
 | Client/Server Docker images and Kubernetes resources | Complete | `app/`, `k8s/resources.yaml` |
-| Three DNS names and trusted private TLS | Complete | Client logs and TLS tests |
-| ingress-nginx HTTPS reverse proxy | Complete | Ingress dump and access logs |
-| Real non-loopback client IP | Complete | `logs/k8s-ingress.log` |
-| Five-second internal Client polling | Complete | `logs/k8s-client.log` |
+| Three DNS names and trusted private TLS | Complete | `scripts/certs.sh`, `tests/test_server.py` |
+| ingress-nginx HTTPS reverse proxy | Complete | `k8s/resources.yaml` |
+| Real non-loopback client IP | Complete | `scripts/host-proxy.py`, `scripts/verify.sh` |
+| Five-second internal Client polling | Complete | `app/client.py` |
 | AWS ALB to NGINX example | Complete example | `k8s/alb-example.yaml` |
-| Floci event pipeline as Terraform | Complete | `cloud/terraform/` and `dump-cloud/` |
-| API key, SQS/DLQ, Lambda ZIP, idempotent DynamoDB/S3 | Complete | Tests, dumps, and logs |
-| Remote Terraform state with DynamoDB locking | Complete | `dump-cloud/terraform-state-s3.txt` |
+| Floci event pipeline as Terraform | Complete | `cloud/terraform/` |
+| API key, SQS/DLQ, Lambda ZIP, idempotent DynamoDB/S3 | Complete | `cloud/lambda/`, `tests/` |
+| Remote Terraform state with DynamoDB locking | Complete | `cloud/terraform/versions.tf` |
 | ACM certificate modeled through Terraform | Declared; disabled by Floci 1.5.1 limitation | `cloud/terraform/acm.tf` |
-| Kubernetes frontend access to Cloud pipeline | Complete | Server logs and DynamoDB evidence |
-| Git bare repository and archive workflow | Documented | Delivery section below |
+| Kubernetes frontend access to Cloud pipeline | Complete | `app/server.py`, `scripts/verify.sh` |
 
-The optional Step Functions bonus is not implemented.
+Step Functions are outside the scope of this lab.
 
 ## Requirements
 
@@ -104,7 +103,7 @@ make capture  # collect final resource state and logs
 The two environments can also be deployed and checked independently, as described
 below.
 
-## Exercise 1: Kubernetes and Nginx
+## Lab component 1: Kubernetes and Nginx
 
 ### Implemented requirements
 
@@ -204,7 +203,7 @@ only for this isolated local demonstration. Production deployments must restrict
 the trusted proxy CIDR to the exact load-balancer or edge-proxy network; otherwise a
 client could spoof the forwarding headers.
 
-## Exercise 2: Floci and the serverless pipeline
+## Lab component 2: Floci and the serverless pipeline
 
 ### Implemented requirements
 
@@ -258,7 +257,7 @@ The command:
 
 Re-running the command is designed to be idempotent.
 
-### Remote state and ACM bonus
+### Remote state and optional ACM model
 
 Terraform state is stored in `s3://local-devops-lab-terraform-state/lab/terraform.tfstate`
 with locking in `local-devops-lab-terraform-locks`. `scripts/bootstrap-remote-state.sh` creates
@@ -363,7 +362,7 @@ make verify
 - SQS/DLQ drainage;
 - deterministic DynamoDB and S3 keys.
 
-## Evidence and captured state
+## Capturing local state
 
 After successful deployment and verification:
 
@@ -371,45 +370,10 @@ After successful deployment and verification:
 make capture
 ```
 
-The script writes Kubernetes state and cloud state to:
-
-```text
-dump-cluster/
-├── nodes.yaml
-├── namespace.yaml
-├── local-devops-lab.yaml
-├── ingress.yaml
-├── events.yaml
-└── secrets.txt
-
-dump-cloud/
-├── dynamodb.json
-├── queue.json
-├── dlq.json
-├── s3.txt
-├── terraform-state-s3.txt
-├── terraform-locks.json
-├── terraform-resources.txt
-└── terraform-show.txt
-
-logs/
-├── application and verification logs
-├── ingress-nginx access/controller logs
-├── Floci and cloud NGINX proxy logs
-├── Terraform deployment output
-└── Ingest/Processor Lambda logs
-```
-
-Review these files before delivery. Captured state can contain local paths, endpoint
-URLs, resource IDs, and emulator metadata. Do not include generated private keys,
-kubeconfig credentials, API keys, or Terraform state.
-
-`secrets.txt` intentionally contains only the Secret listing and metadata. The Secret
-payloads are excluded. Kubernetes and Lambda log captures are limited to recent
-samples so the publication keeps useful evidence without retaining hours of repeated
-polling output. If Floci returns no CloudWatch events for a function, the capture
-contains an explicit note rather than an empty log; the HTTPS request/response
-evidence remains in `logs/cloud-request.log`.
+The script writes local diagnostics into `logs/`, `dump-cluster/`, and `dump-cloud/`.
+These directories are generated output and intentionally ignored by Git because they
+can contain local paths, IP addresses, resource IDs, endpoint URLs, and emulator
+metadata.
 
 ## Design decisions and limitations
 
@@ -456,18 +420,14 @@ path so the frontend remains available if the local emulator is stopped or overl
 │   ├── lambda/           # Ingest, Processor, and shared event logic
 │   ├── requirements.txt
 │   └── terraform/        # Terraform split by AWS service
-├── dump-cluster/         # Captured Kubernetes state
-├── dump-cloud/           # Captured Floci/AWS-compatible state
 ├── k8s/                  # kind, Kubernetes, ingress-nginx, and ALB examples
-├── logs/                 # Verification, application, and service logs
 ├── scripts/              # Certificate, deploy, verify, package, and capture tools
 └── tests/                # Unit and focused integration-style tests
 ```
 
-## Git delivery
+## Repository hygiene
 
-Only committed source, configuration, reviewed logs, and reviewed dump files should
-enter the publication. Do not commit:
+Generated local state and credentials must remain untracked:
 
 ```text
 .local/
@@ -478,40 +438,12 @@ enter the publication. Do not commit:
 *.zip
 ```
 
-Check the repository before creating the publication:
+Before publishing, review tracked files for generated artifacts:
 
 ```sh
 git status --short
 git ls-files | grep -E '(^|/)(\.local/|\.terraform/)|\.tfstate|kubeconfig|\.key$'
 ```
-
-Create and verify a local bare repository:
-
-```sh
-cd ..
-git clone --bare local-devops-lab-code local-devops-lab-publication.git
-git --git-dir=local-devops-lab-publication.git fsck --full
-git clone local-devops-lab-publication.git local-devops-lab-publication-check
-cd local-devops-lab-publication-check
-make test
-git log --reverse --oneline
-```
-
-Pack the bare repository:
-
-```sh
-cd ..
-tar -czf local-devops-lab-publication.tar.gz local-devops-lab-publication.git
-```
-
-The archive can be opened by the reviewer with:
-
-```sh
-tar -xzf local-devops-lab-publication.tar.gz
-git clone local-devops-lab-publication.git local-devops-lab-solution
-```
-
-No public Git repository or public application image registry is required.
 
 ## Clean restart
 
@@ -525,7 +457,7 @@ DOCKER_SOCKET="$HOME/.docker/run/docker.sock" \
 To completely remove and recreate the kind cluster:
 
 ```sh
-kind delete cluster --name local-devops-lab-lab
+kind delete cluster --name local-devops-lab
 make k8s-up
 ```
 
